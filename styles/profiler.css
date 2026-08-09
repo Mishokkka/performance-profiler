@@ -1,0 +1,130 @@
+#fpp-hud {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 100000;
+  width: 282px;
+  color: var(--color-text-light-highlight, #f0f0e0);
+  background: rgba(20, 20, 24, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 5px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  font: 12px/1.25 var(--font-primary, sans-serif);
+  user-select: none;
+}
+
+#fpp-hud .fpp-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 3px 5px;
+}
+
+#fpp-hud .fpp-title {
+  min-width: 48px;
+  height: 22px;
+  padding: 0 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 3px;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.08);
+  font-weight: 700;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+#fpp-hud .fpp-head-fps {
+  justify-self: start;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+#fpp-hud .fpp-status {
+  justify-self: end;
+  opacity: 0.75;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+#fpp-hud.recording .fpp-status {
+  opacity: 1;
+}
+
+#fpp-hud.deep .fpp-status {
+  font-weight: 800;
+}
+
+#fpp-hud .fpp-body {
+  padding: 4px 6px 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+#fpp-hud.collapsed {
+  width: 122px;
+}
+
+#fpp-hud.collapsed .fpp-body,
+#fpp-hud.collapsed .fpp-status {
+  display: none;
+}
+
+#fpp-hud .fpp-metrics {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding: 2px 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+#fpp-hud .fpp-metrics span {
+  opacity: 0.68;
+}
+
+#fpp-hud .fpp-metrics strong {
+  text-align: right;
+  font-weight: 600;
+}
+
+#fpp-hud .fpp-diff {
+  min-height: 31px;
+  padding: 5px;
+  margin: 1px 0 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.055);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: 0.9;
+}
+
+#fpp-hud .fpp-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+#fpp-hud .fpp-actions button {
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  padding: 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.07);
+  font: inherit;
+  font-size: 10px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+#fpp-hud .fpp-actions button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+#fpp-hud .fpp-actions button:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
