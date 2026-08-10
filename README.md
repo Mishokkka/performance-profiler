@@ -12,11 +12,11 @@
 - число DOM-узлов приложений;
 - JS heap, если браузер предоставляет `performance.memory`;
 - частоту завершившихся ApplicationV1/ApplicationV2 render;
-- частоту Document update и изменявшиеся имена полей;
+- частоту обновлений всех типов Document через конкретные `update<Type>` hooks и изменявшиеся имена полей;
 - main-thread long tasks, если браузер поддерживает PerformanceObserver `longtask`;
 - runtime errors и unhandled promise rejections.
 
-Пассивный режим не monkey-patch'ит Application, Document, Hooks, EventTarget, timers или socket.
+Пассивный режим не monkey-patch'ит Application, Document, Hooks, EventTarget, timers или socket. Тяжёлые DOM/hook/app/heap замеры выполняются только в 5-секундных snapshots; HUD между ними использует кэш, чтобы сам профайлер не создавал заметную постоянную нагрузку.
 
 `DEEP` временно включает трассировку источников:
 
@@ -24,12 +24,12 @@
 - `Document.update()` calls, UUID документа и имена изменяемых полей;
 - `Hooks.on/off/call/callAll`;
 - `addEventListener/removeEventListener` deltas;
-- `setInterval/setTimeout` registrations and active deltas;
+- `setInterval/setTimeout` registrations and active deltas текущего Deep Trace периода;
 - socket `emit/on/off`;
 - DOM mutations;
 - call stacks с определением module/system source.
 
-Deep Trace намеренно более тяжёлый. Включайте его на короткий период, когда лаг уже проявился, затем выключайте.
+Deep Trace намеренно более тяжёлый. Включайте его на короткий период, когда лаг уже проявился, затем выключайте. Финальные значения активных listeners/timers/socket listeners сохраняются отдельно для каждого Deep Trace периода, после чего внутренние реестры очищаются.
 
 ## HUD
 

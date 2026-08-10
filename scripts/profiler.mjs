@@ -1,5 +1,5 @@
 const MODULE_ID = "foundry-performance-profiler";
-const MODULE_VERSION = "0.1.0";
+const MODULE_VERSION = "0.1.1";
 const SNAPSHOT_INTERVAL_MS = 5000;
 const MAX_DEEP_EVENTS = 12000;
 const MAX_ERROR_EVENTS = 250;
@@ -138,9 +138,11 @@ class FoundryPerformanceProfiler {
     this.mutationObserver = null;
     this.deepRestore = [];
     this.listenerRegistry = new WeakMap();
+    this.listenerActiveCount = 0;
     this.intervalRegistry = new Map();
     this.timeoutRegistry = new Map();
     this.socketListenerRegistry = new Map();
+    this.lastSnapshot = null;
     this.frameDeltas = [];
     this.lastFrameTime = null;
     this.lastHudUpdate = 0;
@@ -319,19 +321,26 @@ class FoundryPerformanceProfiler {
       return;
     }
     this.session = null;
+    this.lastSnapshot = null;
     this.frameDeltas = [];
     this.updateHud(true);
   }
 
   installPassiveHooks() {
+    const registrations = [];
     const renderV1 = Hooks.on("renderApplicationV1", (app) => this.onPassiveRender(app, "ApplicationV1"));
     const renderV2 = Hooks.on("renderApplicationV2", (app) => this.onPassiveRender(app, "ApplicationV2"));
-    const updateDocument = Hooks.on("updateDocument", (document, change) => this.onPassiveUpdate(document, change));
-    this.passiveHookIds = [
-      ["renderApplicationV1", renderV1],
-      ["renderApplicationV2", renderV2],
-      ["updateDocument", updateDocument]
-    ];
+    registrations.push(["renderApplicationV1", renderV1], ["renderApplicationV2", renderV2]);
+
+    const documentTypes = globalThis.CONST?.ALL_DOCUMENT_TYPES ?? [];
+    for (const documentName of new Set(documentTypes)) {
+      if (typeof documentName !== "string" || !documentName) continue;
+      const hook = `update${documentName}`;
+      const id = Hooks.on(hook, (document, change) => this.onPassiveUpdate(document, change));
+      registrations.push([hook, id]);
+    }
+
+    this.passiveHookIds = registrations;
   }
 
   removePassiveHooks() {
@@ -418,6 +427,14 @@ class FoundryPerformanceProfiler {
   }
 
   deepDeltas() {
+    if (!this.deep || !this.session) {
+      return {
+        eventListenersApproxActive: 0,
+        intervalsActive: 0,
+        timeoutsActive: 0,
+        socketListenersApproxActive: 0
+      };
+    }
     return {
       eventListenersApproxActive: this.countDeepListeners(),
       intervalsActive: this.intervalRegistry.size,
@@ -467,6 +484,7 @@ class FoundryPerformanceProfiler {
     };
 
     if (store) this.session.snapshots.push(snapshot);
+    this.lastSnapshot = snapshot;
     this.updateHud(true, snapshot);
     return snapshot;
   }
@@ -546,14 +564,17 @@ class FoundryPerformanceProfiler {
   }
 
   enableDeepTrace() {
-    if (this.deep || !this.session) return;
+    if (this.deep || !this.recording || !this.session) return;
     this.deep = true;
     this.session.deepStartedPerfMs = now();
     this.deepRestore = [];
     this.listenerRegistry = new WeakMap();
+    this.listenerActiveCount = 0;
     this.intervalRegistry = new Map();
     this.timeoutRegistry = new Map();
     this.socketListenerRegistry = new Map();
+
+    this.notify("warn", "Deep Trace включён. Используйте его короткими отрезками во время уже появившихся лагов.");
 
     this.patchFoundryRenders();
     this.patchDocumentUpdates();
@@ -562,20 +583,22 @@ class FoundryPerformanceProfiler {
     this.patchTimers();
     this.patchSocket();
     this.startMutationObserver();
-
-    this.notify("warn", "Deep Trace включён. Используйте его короткими отрезками во время уже появившихся лагов.");
     this.updateHud(true);
   }
 
   disableDeepTrace() {
-    if (!this.deep || !this.session) return;
+    if (!this.deep) return;
     const ended = now();
-    const started = this.session.deepStartedPerfMs ?? ended;
-    this.session.deepPeriods.push({
-      startedElapsedMs: Math.round(started - this.session.startedPerfMs),
-      endedElapsedMs: Math.round(ended - this.session.startedPerfMs)
-    });
-    this.session.deepStartedPerfMs = null;
+    const finalDeltas = this.deepDeltas();
+    if (this.session) {
+      const started = this.session.deepStartedPerfMs ?? ended;
+      this.session.deepPeriods.push({
+        startedElapsedMs: Math.round(started - this.session.startedPerfMs),
+        endedElapsedMs: Math.round(ended - this.session.startedPerfMs),
+        finalDeltas
+      });
+      this.session.deepStartedPerfMs = null;
+    }
 
     this.stopMutationObserver();
     for (let i = this.deepRestore.length - 1; i >= 0; i--) {
@@ -583,6 +606,11 @@ class FoundryPerformanceProfiler {
     }
     this.deepRestore = [];
     this.deep = false;
+    this.listenerRegistry = new WeakMap();
+    this.listenerActiveCount = 0;
+    this.intervalRegistry.clear();
+    this.timeoutRegistry.clear();
+    this.socketListenerRegistry.clear();
     this.notify("info", "Deep Trace выключён; пассивная запись продолжается.");
     this.updateHud(true);
   }
@@ -632,6 +660,7 @@ class FoundryPerformanceProfiler {
     this.patchMethod(proto, "update", (original) => {
       const profiler = this;
       return function (data = {}, operation = {}) {
+        if (!profiler.deep || !profiler.session) return original.call(this, data, operation);
         const started = now();
         const stack = stackTrace();
         const source = sourceFromStack(stack);
@@ -646,18 +675,32 @@ class FoundryPerformanceProfiler {
           stack
         };
         profiler.bump(profiler.session.aggregate.deepSources, source);
-        profiler.pushDeepEvent(event);
-        const result = original.call(this, data, operation);
-        if (result && typeof result.then === "function") {
-          result.then(
-            () => { event.durationMs = Math.round((now() - started) * 100) / 100; },
-            (err) => {
-              event.durationMs = Math.round((now() - started) * 100) / 100;
-              event.rejected = truncate(err?.message || err);
-            }
-          );
+        const storedEvent = profiler.pushDeepEvent(event);
+        try {
+          const result = original.call(this, data, operation);
+          if (result && typeof result.then === "function") {
+            result.then(
+              () => {
+                if (storedEvent) storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
+              },
+              (err) => {
+                if (storedEvent) {
+                  storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
+                  storedEvent.rejected = truncate(err?.message || err);
+                }
+              }
+            );
+          } else if (storedEvent) {
+            storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
+          }
+          return result;
+        } catch (err) {
+          if (storedEvent) {
+            storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
+            storedEvent.rejected = truncate(err?.message || err);
+          }
+          throw err;
         }
-        return result;
       };
     }, "Document.update");
   }
@@ -763,25 +806,25 @@ class FoundryPerformanceProfiler {
       listeners = new Set();
       byType.set(key, listeners);
     }
+    if (listeners.has(listener)) return false;
     listeners.add(listener);
+    this.listenerActiveCount += 1;
+    return true;
   }
 
   unregisterListener(target, type, listener, options) {
     const byType = this.listenerRegistry.get(target);
-    if (!byType) return;
+    if (!byType) return false;
     const key = this.listenerKey(type, options);
     const listeners = byType.get(key);
-    if (!listeners) return;
-    listeners.delete(listener);
+    if (!listeners?.delete(listener)) return false;
+    this.listenerActiveCount = Math.max(0, this.listenerActiveCount - 1);
     if (!listeners.size) byType.delete(key);
+    return true;
   }
 
   countDeepListeners() {
-    // WeakMap cannot be iterated. Keep the actionable metric as adds - known removals.
-    if (!this.session) return 0;
-    return Math.max(0,
-      this.session.counters.eventListenerAddsDeep - this.session.counters.eventListenerRemovalsDeep
-    );
+    return this.deep && this.session ? this.listenerActiveCount : 0;
   }
 
   patchTimers() {
@@ -792,7 +835,8 @@ class FoundryPerformanceProfiler {
     const originalClearTimeout = window.clearTimeout;
 
     function wrappedSetInterval(handler, delay = 0, ...args) {
-      const stack = profiler.deep ? stackTrace() : [];
+      if (!profiler.deep || !profiler.session) return originalSetInterval(handler, delay, ...args);
+      const stack = stackTrace();
       const handle = originalSetInterval(handler, delay, ...args);
       if (profiler.deep && profiler.session) {
         profiler.intervalRegistry.set(handle, { delay: safeNumber(Number(delay)), source: sourceFromStack(stack) });
@@ -816,7 +860,8 @@ class FoundryPerformanceProfiler {
     }
 
     function wrappedSetTimeout(handler, delay = 0, ...args) {
-      const stack = profiler.deep ? stackTrace() : [];
+      if (!profiler.deep || !profiler.session) return originalSetTimeout(handler, delay, ...args);
+      const stack = stackTrace();
       let handle;
       let wrapped = handler;
       if (typeof handler === "function") {
@@ -931,6 +976,7 @@ class FoundryPerformanceProfiler {
       this.mutationObserver = new native.MutationObserver((records) => {
         if (!this.deep || !this.session) return;
         for (const record of records) {
+          if (record.target === this.hud || this.hud?.contains?.(record.target)) continue;
           if (record.type === "childList") {
             this.session.counters.mutationAddedNodesDeep += record.addedNodes.length;
             this.session.counters.mutationRemovedNodesDeep += record.removedNodes.length;
@@ -963,17 +1009,19 @@ class FoundryPerformanceProfiler {
   }
 
   pushDeepEvent(event, requireDeep = true) {
-    if (!this.session) return;
-    if (requireDeep && !this.deep) return;
+    if (!this.session) return null;
+    if (requireDeep && !this.deep) return null;
     if (this.session.deepEvents.length >= MAX_DEEP_EVENTS) {
       this.session.droppedDeepEvents += 1;
-      return;
+      return null;
     }
-    this.session.deepEvents.push({
+    const storedEvent = {
       at: wallClock(),
       elapsedMs: Math.round(now() - this.session.startedPerfMs),
       ...event
-    });
+    };
+    this.session.deepEvents.push(storedEvent);
+    return storedEvent;
   }
 
   onWindowError(event) {
@@ -1147,14 +1195,14 @@ class FoundryPerformanceProfiler {
 
   quickView() {
     const frame = this.currentFrameStats();
-    const hooks = hookStats();
+    const cached = this.lastSnapshot;
     return {
       fps: frame.fps,
       frameP95Ms: frame.p95Ms,
-      domNodes: document.getElementsByTagName("*").length,
-      hookHandlers: hooks.handlers,
-      applicationNodes: appNodeCount(),
-      heap: heapStats(),
+      domNodes: cached?.domNodes ?? null,
+      hookHandlers: cached?.hookHandlers ?? null,
+      applicationNodes: cached?.applicationNodes ?? null,
+      heap: cached?.heap ?? null,
       rates: this.session ? {
         rendersPerSecond: this.session.lastRate.renderPerSecond,
         updatesPerSecond: this.session.lastRate.updatePerSecond
@@ -1178,10 +1226,15 @@ const profiler = new FoundryPerformanceProfiler();
 
 Hooks.once("ready", () => {
   profiler.init();
-  game.modules.get(MODULE_ID).api = {
+  const module = game.modules.get(MODULE_ID);
+  if (!module) {
+    console.error(`[${MODULE_ID}] Module entry not found; console API was not registered.`);
+    return;
+  }
+  module.api = {
     start: () => profiler.startRecording(),
     stop: () => profiler.stopRecording(),
-    deepOn: () => !profiler.deep && profiler.enableDeepTrace(),
+    deepOn: () => { if (!profiler.deep) profiler.toggleDeepTrace(); },
     deepOff: () => profiler.deep && profiler.disableDeepTrace(),
     snapshot: () => profiler.manualSnapshot(),
     markLag: () => profiler.markLag(),
