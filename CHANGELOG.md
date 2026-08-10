@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2
+
+- Profiler now initializes only for GMs. Player clients get no HUD, recording hooks, Deep Trace patches, or Console API.
+- Fixed Deep Trace `Document.update()` Promise instrumentation so rejected updates remain rejected and still reach `unhandledrejection` when ignored.
+- Clarified report privacy metadata: user-authored document names are excluded, while document type names are explicitly declared as included.
+- Removed the accidentally tracked `scripts/profiler.mjs.bak` backup and added `*.bak` to `.gitignore`.
+
+
 ## 0.1.1
 
 - Fixed passive Document update tracking by subscribing to concrete `update<Type>` hooks instead of the non-dispatched generic name.

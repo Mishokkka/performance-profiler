@@ -1,5 +1,5 @@
 const MODULE_ID = "foundry-performance-profiler";
-const MODULE_VERSION = "0.1.1";
+const MODULE_VERSION = "0.1.2";
 const SNAPSHOT_INTERVAL_MS = 5000;
 const MAX_DEEP_EVENTS = 12000;
 const MAX_ERROR_EVENTS = 250;
@@ -218,7 +218,7 @@ class FoundryPerformanceProfiler {
 
   makeSession() {
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       module: { id: MODULE_ID, version: MODULE_VERSION },
       startedAt: wallClock(),
       startedPerfMs: now(),
@@ -679,20 +679,21 @@ class FoundryPerformanceProfiler {
         try {
           const result = original.call(this, data, operation);
           if (result && typeof result.then === "function") {
-            result.then(
-              () => {
+            return result.then(
+              (value) => {
                 if (storedEvent) storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
+                return value;
               },
               (err) => {
                 if (storedEvent) {
                   storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
                   storedEvent.rejected = truncate(err?.message || err);
                 }
+                throw err;
               }
             );
-          } else if (storedEvent) {
-            storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
           }
+          if (storedEvent) storedEvent.durationMs = Math.round((now() - started) * 100) / 100;
           return result;
         } catch (err) {
           if (storedEvent) {
@@ -1107,7 +1108,8 @@ class FoundryPerformanceProfiler {
       privacy: {
         documentContentsIncluded: false,
         chatContentsIncluded: false,
-        documentNamesIncluded: false,
+        userAuthoredDocumentNamesIncluded: false,
+        documentTypeNamesIncluded: true,
         documentUUIDsIncludedInDeepTrace: true,
         changedFieldNamesIncluded: true
       },
@@ -1222,9 +1224,13 @@ class FoundryPerformanceProfiler {
   }
 }
 
-const profiler = new FoundryPerformanceProfiler();
-
 Hooks.once("ready", () => {
+  if (!game.user?.isGM) {
+    console.info(`[${MODULE_ID}] Disabled on non-GM client.`);
+    return;
+  }
+
+  const profiler = new FoundryPerformanceProfiler();
   profiler.init();
   const module = game.modules.get(MODULE_ID);
   if (!module) {

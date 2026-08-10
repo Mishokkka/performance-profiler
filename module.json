@@ -1,8 +1,8 @@
 {
   "id": "foundry-performance-profiler",
   "title": "Foundry Performance Profiler",
-  "description": "Client-side diagnostics for gradually accumulating Foundry VTT performance problems. Records FPS, frame time, DOM growth, hook counts, renders, document updates, memory and opt-in deep traces without changing game data.",
-  "version": "0.1.1",
+  "description": "GM-only client-side diagnostics for gradually accumulating Foundry VTT performance problems. Records FPS, frame time, DOM growth, hook counts, renders, document updates, memory and opt-in deep traces without changing game data.",
+  "version": "0.1.2",
   "compatibility": {
     "minimum": "13.351",
     "verified": "13.351",
